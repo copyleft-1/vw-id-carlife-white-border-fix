@@ -1,0 +1,14 @@
+# runtime artefacts, never commit
+probe.txt
+*.log
+agent.log*
+boot.log*
+scan.ms
+borderfix.done
+
+# editors / OS
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

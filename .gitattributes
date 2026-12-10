@@ -1,0 +1,6 @@
+# Shell scripts must keep LF, otherwise the head unit fails with
+# "\r: not found" when running them. Force LF for everything textual.
+* text=auto eol=lf
+
+*.jar binary
+*.zip binary
