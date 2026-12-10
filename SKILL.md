@@ -110,7 +110,7 @@ CAR_HOST="$CAR_HOST" HOOK=/data/lge/wlan/hook.sh ./scripts/install_hook.sh
 
 脚本做三件事：
 
-1. 检查目标文件里是否已有标记块（`# >>> carlife-border-fix >>>`），有就退出，不重复插
+1. 检查目标文件里是否已有标记块（`# >>> carlife-border-fix >>>`），有就退出，不重复插。标记名是项目旧名，**故意保留不改**——车机上已经写进去了，改名字会导致脚本认不出、重复插入
 2. 用标记块插入 `[ -f "$REMOTE_DIR/boot.sh" ] && /bin/sh "$REMOTE_DIR/boot.sh" &`
 3. `sh -n` 语法校验，不通过立刻回滚
 
