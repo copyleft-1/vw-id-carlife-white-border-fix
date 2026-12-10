@@ -48,19 +48,21 @@ if [ -z "$PID" ]; then
 fi
 echo "hmi pid=$PID after ${i}x2s" >> "$LOG"
 
-# 2) let OSGi and the widget framework come up.
-#    45s is what we measured on 2976 / H48.6728.13. Attaching earlier still
-#    "succeeds" but walks an empty widget tree, so nothing gets patched.
-sleep 45
+# 2) give the JVM a moment to settle, then inject.
+#    v9 does NOT need a fully started widget framework: if the dispatcher is not
+#    ready yet it keeps waiting inside its own loop and starts scanning the
+#    moment the HMI comes up. That is why this used to be sleep 45 and is now 6:
+#    on a cold boot the border used to stay visible for ~47s.
+sleep 6
 
 # 3) attach, retrying until the agent reports that it is watching
 BASE=$(wc -l < "$AGENT_LOG" 2>/dev/null || echo 0)
 i=0
-while [ "$i" -lt 12 ]; do
+while [ "$i" -lt 18 ]; do
     "$JAVA" -cp "$TOOLS:$DIR/attach-loader.jar" carplay.loader.AttachLoader \
         --pid "$PID" --agent "$AGENT" \
         --options "log=$AGENT_LOG" >> "$LOG" 2>&1
-    sleep 6
+    sleep 5
     if tail -n +$((BASE + 1)) "$AGENT_LOG" 2>/dev/null | grep -q 'watching'; then
         echo "installed ok (try $i)" >> "$LOG"
         : > "$MARK"

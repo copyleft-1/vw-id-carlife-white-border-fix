@@ -1,4 +1,4 @@
-package probe8;
+package probe9;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -14,15 +14,17 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * Resident agent, version 8.
+ * Resident agent, version 9.
  *
- * probe7 cached reflective Method lookups, which dropped a full widget tree
- * walk from ~10ms to ~1ms. At that cost the scan can simply run at 100ms, so a
- * newly created canvas is caught within a few frames and the border is barely
- * perceptible.
+ * v8 required the HMI to be fully up before injection: if the event dispatcher
+ * was not resolvable yet, agentmain returned without ever starting the loop,
+ * so the boot script had to sleep 45 seconds and hope. On a cold boot that
+ * meant the border stayed visible for the first ~47 seconds.
  *
- * The interval can also be retuned at runtime by writing a number of
- * milliseconds into TUNE_FILE, without recompiling or re-injecting.
+ * v9 removes that dependency. agentmain only records what it can and always
+ * starts the daemon. The loop itself waits for the dispatcher, so the agent can
+ * be injected a few seconds after the HMI process appears and still catch the
+ * canvas the moment the widget framework is ready.
  *
  * options: log=/path/to/log;scan=ms
  */
@@ -33,6 +35,7 @@ public final class BorderFix {
     private static final long DEFAULT_SCAN_MS = 100L;
     private static final long MIN_SCAN_MS = 30L;
     private static final int COST_SAMPLES = 600;   // ~1 minute at 100ms
+    private static final long WAIT_TICK_MS = 200L;
 
     private static ClassLoader cl;
     private static Object ed;
@@ -61,38 +64,34 @@ public final class BorderFix {
         scanMs = clamp(readTune(), scanMs);
 
         if (installed) {
-            log("v8 already installed, skip duplicate attach");
+            log("v9 already installed, skip duplicate attach");
             return;
         }
+        installed = true;
 
+        // Best effort: find a HMI class loader. A null result is fine and even
+        // expected, because the HMI jars live on -Xbootclasspath/a and are
+        // loaded by the bootstrap loader. If no HMI class has been loaded yet
+        // we simply proceed and let the loop resolve classes later.
         boolean found = false;
         ClassLoader nonNull = null;
-        for (Class<?> c : inst.getAllLoadedClasses()) {
-            if (!c.getName().startsWith("de.vw.mib.")) continue;
-            found = true;
-            ClassLoader l = c.getClassLoader();
-            if (l != null) {
-                nonNull = l;
-                break;
+        try {
+            for (Class<?> c : inst.getAllLoadedClasses()) {
+                if (!c.getName().startsWith("de.vw.mib.")) continue;
+                found = true;
+                ClassLoader l = c.getClassLoader();
+                if (l != null) {
+                    nonNull = l;
+                    break;
+                }
             }
+        } catch (Throwable t) {
+            log("v9 warn=scan_classes_failed " + t);
         }
         cl = nonNull;
-        if (!found) {
-            log("v8 error=no_hmi_class");
-            return;
-        }
 
-        ed = field("de.vw.mib.widgets.internal.ServiceManager", "eventDispatcher");
-        if (ed == null) {
-            ed = field("de.vw.mib.asl.framework.internal.framework.ServiceManager", "eventDispatcher");
-        }
-        if (ed == null) {
-            log("v8 error=no_eventdispatcher");
-            return;
-        }
-
-        installed = true;
-        log("v8 installed loader=" + (cl == null ? "bootstrap" : cl.getClass().getName()));
+        log("v9 installed loader=" + (cl == null ? "bootstrap" : cl.getClass().getName())
+                + (found ? "" : " (hmi not loaded yet, loop will wait)"));
 
         Thread t = new Thread(new Runnable() {
             public void run() {
@@ -100,7 +99,7 @@ public final class BorderFix {
             }
         });
         t.setDaemon(true);
-        t.setName("border-fix-v8");
+        t.setName("border-fix-v9");
         t.start();
     }
 
@@ -144,14 +143,25 @@ public final class BorderFix {
         }
     }
 
-    private static void loop() {
-        log("v8 watching scan=" + scanMs + "ms");
+    /** Resolve the event dispatcher, or null if the HMI is not ready yet. */
+    private static Object resolveDispatcher() {
+        Object d = field("de.vw.mib.widgets.internal.ServiceManager", "eventDispatcher");
+        if (d == null) {
+            d = field("de.vw.mib.asl.framework.internal.framework.ServiceManager", "eventDispatcher");
+        }
+        return d;
+    }
 
+    private static void loop() {
+        log("v9 watching scan=" + scanMs + "ms");
+
+        long born = System.nanoTime();
         boolean hadCanvas = false;
         int scans = 0;
         long stamp = tuneStampNow();
         long costSum = 0L;
         int costN = 0;
+        long waitedSince = 0L;
 
         while (true) {
             try {
@@ -163,9 +173,25 @@ public final class BorderFix {
                         long v = clamp(t, scanMs);
                         if (v != scanMs) {
                             scanMs = v;
-                            log("v8 scan retuned to " + scanMs + "ms");
+                            log("v9 scan retuned to " + scanMs + "ms");
                         }
                     }
+                }
+
+                // Wait for the widget framework instead of giving up. This is
+                // the whole point of v9: the boot script can inject early.
+                if (ed == null) {
+                    if (waitedSince == 0L) {
+                        waitedSince = System.nanoTime();
+                    }
+                    ed = resolveDispatcher();
+                    if (ed == null) {
+                        Thread.sleep(WAIT_TICK_MS);
+                        continue;
+                    }
+                    long waitedMs = (System.nanoTime() - waitedSince) / 1000000L;
+                    log("v9 dispatcher ready after " + waitedMs + "ms, since agent start "
+                            + ((System.nanoTime() - born) / 1000000L) + "ms");
                 }
 
                 long t0 = System.nanoTime();
@@ -176,9 +202,9 @@ public final class BorderFix {
                 boolean hasCanvas = r[0] > 0;
 
                 if (r[1] > 0) {
-                    log("v8 patched canvas=" + r[0] + " changed=" + r[1] + " cost=" + costUs + "us");
+                    log("v9 patched canvas=" + r[0] + " changed=" + r[1] + " cost=" + costUs + "us");
                 } else if (hasCanvas != hadCanvas) {
-                    log("v8 canvas " + (hasCanvas ? "appeared" : "gone")
+                    log("v9 canvas " + (hasCanvas ? "appeared" : "gone")
                             + " n=" + r[0] + " cost=" + costUs + "us");
                 }
                 hadCanvas = hasCanvas;
@@ -186,7 +212,7 @@ public final class BorderFix {
                 costSum += costUs;
                 costN++;
                 if (scans % COST_SAMPLES == 0) {
-                    log("v8 alive scans=" + scans + " canvas=" + r[0]
+                    log("v9 alive scans=" + scans + " canvas=" + r[0]
                             + " avgCost=" + (costSum / Math.max(1, costN)) + "us scan=" + scanMs + "ms");
                     costSum = 0L;
                     costN = 0;
@@ -196,7 +222,7 @@ public final class BorderFix {
             } catch (InterruptedException ie) {
                 return;
             } catch (Throwable t) {
-                log("v8 loop_error=" + t);
+                log("v9 loop_error=" + t);
             }
         }
     }
@@ -217,12 +243,12 @@ public final class BorderFix {
                     try {
                         walk(changed);
                     } catch (Throwable t) {
-                        log("v8 walk_error=" + t);
+                        log("v9 walk_error=" + t);
                     }
                 }
             });
         } catch (Throwable t) {
-            log("v8 scan_error=" + t);
+            log("v9 scan_error=" + t);
         }
         return changed;
     }
@@ -251,7 +277,7 @@ public final class BorderFix {
                     Object ret = invoke(n, "set_borderImageMode", new Object[]{Integer.valueOf(-1)});
                     Object after = invoke(n, "get_borderImageMode", null);
                     changed[1]++;
-                    log("v8 set mode " + mode + " -> " + after
+                    log("v9 set mode " + mode + " -> " + after
                             + " ret=" + ret + " node=" + n.getClass().getName());
                 }
             }
@@ -330,6 +356,7 @@ public final class BorderFix {
     }
 
     private static void runOnUi(final Runnable r) throws Exception {
+        if (ed == null) return;
         final Object latch = new Object();
         final boolean[] done = new boolean[]{false};
 
@@ -350,7 +377,7 @@ public final class BorderFix {
 
         Method m = findMethod(ed.getClass(), "invoke", 1);
         if (m == null) {
-            log("v8 error=no_dispatcher_invoke");
+            log("v9 error=no_dispatcher_invoke");
             return;
         }
         m.invoke(ed, w);

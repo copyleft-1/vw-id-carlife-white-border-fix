@@ -124,11 +124,13 @@ CAR_HOST="$CAR_HOST" HOOK=/data/lge/wlan/hook.sh ./scripts/install_hook.sh
 
 1. 检查 `/tmp/borderfix.done`，本次开机已成功过就直接退出
 2. 轮询等 HMI 的 java 进程出现（最多约 3 分钟，2 秒一次）
-3. `sleep 45` —— 等 OSGi 和 widget 框架起来。**注入过早会"安装成功但扫到空树"**，这个 45 秒是 2976 上的实测经验值
-4. 调 Attach 注入，最多 12 次，间隔 6 秒
-5. 在 `agent.log` 里看到 `watching` 才写成功标记
+3. `sleep 6`，让 JVM 站稳
+4. 调 Attach 注入，最多 18 次，间隔 5 秒
+5. 在 `agent.log` 里看到 `watching` 就写成功标记
 
-本机实测：开机 04:09:04，注入完成 04:09:51，全程 46 秒（正好 45 + 1）。
+**为什么是 6 秒，而不是更久**：v9 的 agent 注入后如果 `eventDispatcher` 还没就绪，它不会退出，而是在自己的循环里每 200ms 重试一次，一旦就绪立刻开始扫描。所以早注入没有代价。
+
+v8 时代这里写的是 `sleep 45`，因为那时的 agent 拿不到 dispatcher 就直接 `return`、不常驻，必须等 HMI 完全起来。代价是冷启动后前 47 秒框一直亮着——有用户反馈"重启车机后进 CarLife，框要十几秒才消失"，原因就是这个。v9 把这个等待从"开机脚本死等"改成了"agent 自己等"。
 
 ## 6. 验证
 
@@ -161,7 +163,7 @@ ssh "$CAR_HOST" "tail -5 $REMOTE_DIR/agent.log"
 先读 `references/troubleshooting.md`。高频判断：
 
 - `boot.log` 是 `no hmi pid after 90x2s`：HMI 进程名不是 `de.vw.mib.installation`，或开机太慢超过 3 分钟。手动跑 `ps -eo pid,args | grep -i mib` 看实际进程名。
-- `boot.log` 是 `attach failed after 12 tries`：agent 注入了但没报 `watching`。先看 `agent.log` 里的 `error=`，最常见的是注入时机太早（把 `sleep 45` 调大）或 HMI 未就绪。
+- `boot.log` 是 `attach failed after 18 tries`：Attach 本身没成功。先手动跑一次 `AttachLoader` 看 `ERROR:`，常见是 pid 找错或 `tools.jar` 路径不对。注意 v9 之后"注入太早"不再是失败原因——agent 会自己等。
 - 装完完全没反应、`agent.log` 不存在：立即注入那一步失败。手动执行 `install.sh` 里那条 `java -cp ... AttachLoader` 命令，看 `ERROR:` 输出。
 - 框还在，但一闪就没：agent 工作正常，只是 100ms 窗口。可把 `scan.ms` 调到 50。
 - 框完全不变，`agent.log` 里 `scans` 在涨但 `canvas` 一直 0：CarLife 没在显示，或这台车 HMI 结构不同，回第 3 节诊断。

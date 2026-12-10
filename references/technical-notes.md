@@ -175,9 +175,9 @@ bundleContext.getServiceReference("de.vw.mib.desktop.DesktopManager")
 
 ---
 
-## 6. 开机时序
+## 6. 开机时序，以及 v9 为什么改掉了 sleep 45
 
-`boot.sh` 的等待策略是实测调出来的：
+### v8 的时序（实测）
 
 ```text
 开机            04:09:04
@@ -189,11 +189,35 @@ sleep 45         04:09:06 -> 04:09:51
 
 第二次冷启动（换 probe8 后）：开机 `04:32:12`，`hmi pid=2926 after 0x2s`，同样 try 0 成功。
 
-**为什么是 45 秒**：HMI 进程出现 ≠ widget 框架就绪。过早 attach 会"安装成功"，但 `walk()` 扫到的是空树（`visited=0`），什么也改不了，而且因为没报错，看着像成功。
+**为什么当时要 45 秒**：HMI 进程出现 ≠ widget 框架就绪。v8 的 `agentmain` 如果拿不到 `eventDispatcher`，直接 `return`，**不常驻**。所以 boot 脚本只能死等，赌它起来了。
 
-45 秒是这台车 OSGi 起来的经验值。别的版本如果出现"装了但 `canvas` 一直是 0"，先把 `boot.sh` 里的 `sleep 45` 调大试。
+**代价**：冷启动后前 47 秒里，agent 根本不在内存中。如果车主在这段时间进了 CarLife，框就一直亮着，直到第 47 秒注入后才被改掉。
+
+实车反馈证实了这个推断：「重启车机，进 CarLife，框有十几秒才消失。」用户的重启后操作正好落在这个窗口内。
+
+### v9 的改动
+
+三处：
+
+1. `agentmain` 不再因为等不到 dispatcher 或类加载器而退出，无条件设置 `installed` 并启动 daemon 线程
+2. daemon 循环开头检查 `ed`，为 null 就每 200ms 调一次 `resolveDispatcher()`，拿到才开始扫描
+3. `boot.sh` 的 `sleep 45` 降到 `sleep 6`，重试从 12 次 × 6 秒改成 18 次 × 5 秒
+
+效果：注入点从第 47 秒前移到第 8 秒左右。**实际生效时间 = HMI 自己的就绪时间**，不再受 boot 脚本拖累。
+
+v9 会在日志里记录真实就绪点，这个数字很有价值：
+
+```text
+v9 dispatcher ready after 18234ms, since agent start 20101ms
+```
+
+`since agent start` 是相对 agent 注入时刻，`after` 是从 `ed` 首次为 null 开始算的等待时长。两者相加 ≈ 开机到真正能改 widget 的时间。
+
+**为什么不能再快**：瓶颈在 HMI 自身的 OSGi 启动。dispatcher 可用之前没有 UI 线程可以投递任务，任何 agent 都改不了 widget。想再快只能干预 HMI 启动顺序，那是把车机搞成循环重启的老路，不做。
 
 **日志陷阱**：早期版本用 `tail -n 40 agent.log | grep -q watching` 判断成功。问题在于 `agent.log` 跨开机保留，上一次开机的 `watching` 行会让本次误判成功。现在改成：开机先把 `agent.log` 归档为 `.1`，再清空，用 `BASE=$(wc -l < ...)` 记录起始行号，只看 `tail -n +$((BASE+1))` 的新增行。
+
+注意 v9 的 `watching` 在循环一开头就写，此时 `ed` 可能还没就绪。所以 `boot.sh` 判定"注入成功"只代表 agent 已在内存常驻，不代表已经开始扫描——这正好是设计意图。
 
 ---
 

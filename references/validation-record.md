@@ -28,7 +28,8 @@ HMI 构建：`MIBHMI-STD-H48.6728.13`
 | probe5 | `border-fix5.jar` | 7,184 B | 定时全树轮询 | 2 s | 有效，但重连时框会停留约 0.5 s |
 | probe6 | `border-fix6.jar` | 8,070 B | DHCP 租约 + USB | 300 ms 窗口 | **信号源失败**，从未触发 |
 | probe7 | `border-fix7.jar` | 7,795 B | 定时全树轮询 + 方法缓存 | 300 ms | 单次扫描降到 1.025 ms |
-| probe8 | `border-fix8.jar` | 8,602 B | 同上，周期下调 | **100 ms** | **最终采用** |
+| probe8 | `border-fix8.jar` | 8,602 B | 同上，周期下调 | **100 ms** | 日常可用，但冷启动有约 47 秒空窗 |
+| probe9 | `border-fix.jar` | 8,888 B | 早注入 + 循环内等 dispatcher | 100 ms | **当前版本，待冷启动验证** |
 
 ### probe4：只对有线条有效
 
@@ -204,3 +205,37 @@ tail -n 40 "$AGENT_LOG" | grep -q 'watching'
 - `Canvas` 描边是黑的/灰的？本方案只关"是否绘制"，不改颜色。如果 VW 哪天换成默认不画但用别的方式画框，本方案失效。
 - `borderImage` 的 imageId 1772 是这张皮肤里的编号。换皮肤（`skin1` 之外）可能不同，但 `borderImageMode` 这个开关是通用的。
 - 反射依赖 `de.vw.mib.widgets.Canvas` 与 `set_borderImageMode` 两个名字。改了就失效，表现是框还在，不会坏别的。
+
+---
+
+## 九、v9：冷启动延迟修正（待验证）
+
+### 触发的反馈
+
+> 「我刚才重启了一下车机，然后进 CarLife 导航，进去 CarLife 之后那个框有十几秒才消失，我感觉就是车机启动之后你这个监控程序它运行的有点滞后了。」
+
+### 定位
+
+不是"监控滞后"，是**监控压根还没进内存**。
+
+v8 的链路是：HMI 进程出现 → `sleep 45` → attach。如果用户在这 47 秒内进了 CarLife，框就一直亮着，直到注入完成才被改。
+
+而之所以要死等 45 秒，是因为 v8 的 `agentmain` 在 `eventDispatcher` 为 null 时直接 `return`，不常驻。boot 脚本只能赌它已经起来了。
+
+### 改动
+
+- `agentmain` 无条件启动 daemon，不再因等不到 dispatcher 退出
+- daemon 循环里每 200ms 重试 `resolveDispatcher()`，就绪即开始扫描
+- `boot.sh`：`sleep 45` → `sleep 6`，重试 12×6s → 18×5s
+
+### 待验证项
+
+1. `agent.log` 里出现 `v9 dispatcher ready after XXXms, since agent start YYYms`，记录真实就绪点
+2. 冷启动后立刻进 CarLife，观察框是否存在、存在多久
+3. 对比 v8 的 47 秒，确认改善幅度
+4. `boot.log` 里 `installed ok (try N)` 的 N 是否仍为 0
+
+### 预期
+
+注入点从第 47 秒前移到第 8 秒左右，实际生效时间由 HMI 自身就绪速度决定。**在没有实测数据之前，不宣称具体能快多少。**
+
