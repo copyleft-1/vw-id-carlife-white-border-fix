@@ -64,7 +64,7 @@ Canvas           | de.vw.mib.widgets.Canvas     bounds=2,28,1354,666     vis=tru
 只读，不改任何东西，扫一次树写一个文本文件。
 
 ```sh
-cd carlife-border-fix
+cd vw-id-carlife-white-border-fix
 CAR_HOST="$CAR_HOST" ./scripts/probe.sh
 ```
 

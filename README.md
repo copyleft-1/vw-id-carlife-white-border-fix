@@ -1,4 +1,4 @@
-# carlife-border-fix
+# vw-id-carlife-white-border-fix
 
 去掉大众 MEB 车机（ID. 系列）**CarLife 投屏画面外面那圈白色圆角描边**。
 
