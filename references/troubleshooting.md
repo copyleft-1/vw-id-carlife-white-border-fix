@@ -98,6 +98,21 @@ set mode 0 -> -1 canvas=1 changed=1
 
 另一个常见原因：`install.sh` 里找 pid 用的是 `ps | grep de.vw.mib.installation`，如果车机 `ps` 不支持 `-eo pid,args`（busybox 差异），会拿不到 pid。试 `ps aux` 或 `ps -ef`。
 
+再一个：**用 `-eo pid,args` 时行首有空格，`cut -d" " -f1` 会取到空串**，于是 `--pid` 把后面的 `--agent` 当成自己的值，`AttachLoader` 报 `unknown argument: /path/to/border-fix.jar`。用 `sed 's/^ *//'` 先去掉行首空格，或用 `awk '{print $1}'`。
+
+### 分支：报 `Agent JAR loaded but agent failed to initialize`，且日志一个字节都没有
+
+这个错误说明类加载阶段就失败了，不是逻辑问题。按顺序排除：
+
+1. **同一个 jar 路径被第二次 attach。** 类加载器会沿用缓存里的旧 jar 句柄，你覆盖进去的新内容它看不到。换一个新文件名（`border-fix-v12.jar` 之类）重新试，一次就能分辨。**这是历史踩过次数最多的一个。**
+2. **换版本没换包名。** 旧类已在 JVM 里，`probe10.BorderFix` 再加载会用旧的。
+3. jar 打坏了。本地 `javac -cp xx.jar <包名>.<类名>` 跑一下，能加载就是好的。
+
+最快的判别办法：在类里加一个静态初始化块，往固定路径写一个 marker 文件。
+
+- marker 没出现 → 类根本没被初始化，属于加载层（第 1、2 条）。
+- marker 出现但 `agentmain` 没日志 → 逻辑层问题，在 `agentmain` 外面套 `try/catch`，把栈打到文件里。
+
 ---
 
 ## 症状：框还在，但一闪就没了
@@ -125,6 +140,17 @@ echo 50 > /lge/app_rw/borderfix/scan.ms
 ```
 
 **注意**：这个方案物理上做不到 0 帧。要 0 帧只能改 `Canvas` 的默认值（改字节码），而那条路会把车机搞成循环重启，不要走。
+
+---
+
+## 症状：`agent.log` 被 `no_dispatcher_invoke` 或 `IllegalAccessException` 刷屏
+
+两种都说明在跑旧版 agent：
+
+- 每 100ms 一条 `error=no_dispatcher_invoke`：锁在了开机早期的假 dispatcher 上，扫描一次都没跑过。v9 的缺陷。
+- 每 100ms 一条 `scan_error=java.lang.IllegalAccessException ... de.vw.mib.event.internal.dispatcher.k with modifiers "public"`：真 dispatcher 找到了，但没做 `setAccessible`，跨包调不动包私有类。v10 的缺陷。
+
+包内当前的 agent 两个都修了。直接用 `scripts/install.sh` 覆盖安装，然后重启车机（旧 agent 无法从运行中的 JVM 卸载）。
 
 ---
 

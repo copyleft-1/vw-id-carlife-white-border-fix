@@ -148,15 +148,26 @@ agent jar 由独立的 `URLClassLoader` 加载，看不见 bootclasspath 上的 
 
 同理，`border-fix.jar` 在编译时**不能**有 `de.vw.mib.*` 的 import，否则打包时就链接失败。
 
-### 5.2 类名的复用陷阱
+### 5.2 类名和 jar 路径的复用陷阱
 
 JVM 里一个类一旦被加载过，再次 attach 会**复用旧类**，不会重新定义。表现是：改了代码、换了 jar，attach 上去日志里还是老行为。
 
-规避方式：每换一版实现就换包名。本项目历史上有 `probe` / `probe2` / `probe4` … `probe8` 一系列包名，就是这个原因。
+规避方式：每换一版实现就换包名。本项目历史上有 `probe` / `probe2` / `probe4` … `probe11` 一系列包名，就是这个原因。
+
+比这更隐蔽的是**同一个 jar 路径**。第二次对一个 JVM attach 同一个路径（哪怕文件已经被覆盖成新内容），类加载器会沿用缓存里的旧 jar 句柄，读不到新类。此时的表现极其误导：`agent.log` 一个字节都没有，连静态初始化块里的日志都不出现，attach 侧只报一句 `Agent JAR loaded but agent failed to initialize`。实测排查了十几分钟，换一个新文件名当场恢复。
+
+所以换版本时，**包名和文件名两样一起换**。
+
+判断方法：接入一段静态初始化代码，往固定文件写一个 marker。marker 没出现 = 类根本没被初始化，属于加载层问题（包名或路径缓存）；marker 出现但 `agentmain` 没日志 = 逻辑层问题。
 
 ### 5.3 找 UI 线程
 
-改 widget 属性必须在 UI 线程上做。做法是从 `ServiceManager.eventDispatcher` 取事件分发器，`invoke(Runnable)` 投递，再用 `CountDownLatch` 等最多 10 秒。
+改 widget 属性必须在 UI 线程上做。做法是从 `ServiceManager.eventDispatcher` 取事件分发器，`invoke(Runnable)` 投递，再用 `CountDownLatch` 等最多 8 秒。
+
+有两个必须注意的点：
+
+1. 这个静态字段**会先被填上一个占位对象**，之后才换成真正的 dispatcher，两个时刻都在开机第 8～9 秒前后。只判 null 会锁在假对象上。必须校验目标类上确实存在参数类型可接受 `Runnable` 的 `invoke` 方法。
+2. 真正的 dispatcher 实现类是 `de.vw.mib.event.internal.dispatcher.k`，**类本身是包私有的**。`invoke` 虽是 public，跨包反射调用仍抛 `IllegalAccessException`，必须 `setAccessible(true)`。
 
 `ServiceManager` 有两个候选类名，按顺序试：
 
@@ -175,7 +186,7 @@ bundleContext.getServiceReference("de.vw.mib.desktop.DesktopManager")
 
 ---
 
-## 6. 开机时序，以及 v9 为什么改掉了 sleep 45
+## 6. 开机时序：为什么最后不用 sleep 45
 
 ### v8 的时序（实测）
 
@@ -195,29 +206,43 @@ sleep 45         04:09:06 -> 04:09:51
 
 实车反馈证实了这个推断：「重启车机，进 CarLife，框有十几秒才消失。」用户的重启后操作正好落在这个窗口内。
 
-### v9 的改动
+### 早注入本身没问题，但 v9 实现错了
 
-三处：
+思路是对的：`agentmain` 不再因为等不到 dispatcher 就退出，无条件启动 daemon 线程，循环里每 200ms 重试，`boot.sh` 的 `sleep 45` 降到 `sleep 6`。
 
-1. `agentmain` 不再因为等不到 dispatcher 或类加载器而退出，无条件设置 `installed` 并启动 daemon 线程
-2. daemon 循环开头检查 `ed`，为 null 就每 200ms 调一次 `resolveDispatcher()`，拿到才开始扫描
-3. `boot.sh` 的 `sleep 45` 降到 `sleep 6`，重试从 12 次 × 6 秒改成 18 次 × 5 秒
+但 v9 实车冷启动直接失败，暴露了两个缺陷，都值得记下来。
 
-效果：注入点从第 47 秒前移到第 8 秒左右。**实际生效时间 = HMI 自己的就绪时间**，不再受 boot 脚本拖累。
+**缺陷一：dispatcher 字段会先有一个假的。**
 
-v9 会在日志里记录真实就绪点，这个数字很有价值：
+`ServiceManager.eventDispatcher` 在开机第 8.6 秒已经不是 null，但那个对象不是真正的 dispatcher，类上没有 `invoke(Runnable)`。v9 只判 null，一看到非 null 就锁定 `ed`，此后每 100ms 都在这个错误对象上找方法、找不到、写一行 `error=no_dispatcher_invoke` 就返回。一次冷启动刷了五千多行，而扫描一次都没真正跑过。
+
+修复：`resolveDispatcher()` 必须校验目标类上确实存在参数类型可接受 `Runnable` 的 `invoke`，不满足就返回 null 继续等。
+
+**缺陷二：真正的 dispatcher 类是包私有的。**
+
+实际类型是 `de.vw.mib.event.internal.dispatcher.k`，类本身不是 public。`invoke` 方法虽然声明为 public，跨包调用仍然抛 `IllegalAccessException`。v8 当年做了 `setAccessible(true)`，重写时漏掉了；因为缺陷一让 v9 根本走不到这一步，这个缺陷一直藏着。
+
+修复：取到 Method 后 `setAccessible(true)`，并缓存下来避免每轮重查。
+
+### 现在的时序（v11，实测）
 
 ```text
-v9 dispatcher ready after 18234ms, since agent start 20101ms
+10:43:40  开机 / boot.sh 起跑
+10:43:42  hmi pid=2919（after 0x2s）
+10:43:47  installed loader=bootstrap（sleep 6）
+10:43:55  dispatcher ready after 8224ms
+10:45:02  set mode 0 -> -1 changed=1（车主点开 CarLife）
 ```
 
-`since agent start` 是相对 agent 注入时刻，`after` 是从 `ed` 首次为 null 开始算的等待时长。两者相加 ≈ 开机到真正能改 widget 的时间。
+注入点在第 7 秒，dispatcher 在第 15 秒就绪。而 HMI 界面在第 15 秒还没画完，车主不可能已经点开 CarLife——所以冷启动后那段"框亮着"的窗口在实操中已经不成立。
+
+日志里 `after` 和 `since agent start` 在 v11 中是同一个数，因为计时从 agent 启动那一刻就开始了。
 
 **为什么不能再快**：瓶颈在 HMI 自身的 OSGi 启动。dispatcher 可用之前没有 UI 线程可以投递任务，任何 agent 都改不了 widget。想再快只能干预 HMI 启动顺序，那是把车机搞成循环重启的老路，不做。
 
 **日志陷阱**：早期版本用 `tail -n 40 agent.log | grep -q watching` 判断成功。问题在于 `agent.log` 跨开机保留，上一次开机的 `watching` 行会让本次误判成功。现在改成：开机先把 `agent.log` 归档为 `.1`，再清空，用 `BASE=$(wc -l < ...)` 记录起始行号，只看 `tail -n +$((BASE+1))` 的新增行。
 
-注意 v9 的 `watching` 在循环一开头就写，此时 `ed` 可能还没就绪。所以 `boot.sh` 判定"注入成功"只代表 agent 已在内存常驻，不代表已经开始扫描——这正好是设计意图。
+`watching` 在循环一开头就写，此时 dispatcher 可能还没就绪。所以 `boot.sh` 判定"注入成功"只代表 agent 已在内存常驻，不代表已经开始扫描。
 
 ---
 

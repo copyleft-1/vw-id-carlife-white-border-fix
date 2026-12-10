@@ -1,9 +1,10 @@
-package probe9;
+package probe11;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileWriter;
 import java.io.InputStream;
+import java.io.PrintWriter;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
@@ -14,14 +15,14 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * Resident agent, version 9.
+ * Resident agent, version 11.
  *
  * v8 required the HMI to be fully up before injection: if the event dispatcher
  * was not resolvable yet, agentmain returned without ever starting the loop,
  * so the boot script had to sleep 45 seconds and hope. On a cold boot that
  * meant the border stayed visible for the first ~47 seconds.
  *
- * v9 removes that dependency. agentmain only records what it can and always
+ * v11 removes that dependency. agentmain only records what it can and always
  * starts the daemon. The loop itself waits for the dispatcher, so the agent can
  * be injected a few seconds after the HMI process appears and still catch the
  * canvas the moment the widget framework is ready.
@@ -38,7 +39,8 @@ public final class BorderFix {
     private static final long WAIT_TICK_MS = 200L;
 
     private static ClassLoader cl;
-    private static Object ed;
+    private static volatile Object ed;
+    private static volatile Method uiInvoke;
     private static String logPath = DEFAULT_LOG;
     private static long scanMs = DEFAULT_SCAN_MS;
     private static volatile boolean installed = false;
@@ -50,6 +52,24 @@ public final class BorderFix {
     }
 
     public static void agentmain(String args, Instrumentation inst) throws Exception {
+        try {
+            run(args, inst);
+        } catch (Throwable t) {
+            // The attach API only reports "agent failed to initialize", so the
+            // real cause has to be written somewhere durable.
+            try {
+                FileWriter w = new FileWriter("/lge/app_rw/borderfix/v11.err", true);
+                PrintWriter p = new PrintWriter(w);
+                t.printStackTrace(p);
+                p.flush();
+                w.close();
+            } catch (Throwable ignore) {
+                // nothing left to do
+            }
+        }
+    }
+
+    private static void run(String args, Instrumentation inst) throws Exception {
         if (args != null) {
             for (String kv : args.split(";")) {
                 int i = kv.indexOf('=');
@@ -64,7 +84,7 @@ public final class BorderFix {
         scanMs = clamp(readTune(), scanMs);
 
         if (installed) {
-            log("v9 already installed, skip duplicate attach");
+            log("v11 already installed, skip duplicate attach");
             return;
         }
         installed = true;
@@ -86,11 +106,11 @@ public final class BorderFix {
                 }
             }
         } catch (Throwable t) {
-            log("v9 warn=scan_classes_failed " + t);
+            log("v11 warn=scan_classes_failed " + t);
         }
         cl = nonNull;
 
-        log("v9 installed loader=" + (cl == null ? "bootstrap" : cl.getClass().getName())
+        log("v11 installed loader=" + (cl == null ? "bootstrap" : cl.getClass().getName())
                 + (found ? "" : " (hmi not loaded yet, loop will wait)"));
 
         Thread t = new Thread(new Runnable() {
@@ -99,7 +119,7 @@ public final class BorderFix {
             }
         });
         t.setDaemon(true);
-        t.setName("border-fix-v9");
+        t.setName("border-fix-v11");
         t.start();
     }
 
@@ -143,17 +163,43 @@ public final class BorderFix {
         }
     }
 
-    /** Resolve the event dispatcher, or null if the HMI is not ready yet. */
+    /**
+     * Resolve the event dispatcher, or null if it is not usable yet.
+     *
+     * The static field is populated before the object is ready: on a cold boot
+     * we saw a non-null value at ~8.6s whose class had no invoke(Runnable), so
+     * a plain null check latched onto the wrong object and every UI post failed
+     * forever. Only accept a value that can actually take a Runnable.
+     */
     private static Object resolveDispatcher() {
         Object d = field("de.vw.mib.widgets.internal.ServiceManager", "eventDispatcher");
         if (d == null) {
             d = field("de.vw.mib.asl.framework.internal.framework.ServiceManager", "eventDispatcher");
         }
+        if (d == null) return null;
+        if (findInvokeRunnable(d.getClass()) == null) return null;
         return d;
     }
 
+    /**
+     * The one method we need from the dispatcher: something that accepts a
+     * Runnable. Matching by name and arity alone is not enough here, because an
+     * unrelated invoke(Object) would pass that test.
+     */
+    private static Method findInvokeRunnable(Class<?> c) {
+        if (c == null) return null;
+        for (Method x : c.getMethods()) {
+            if (!"invoke".equals(x.getName())) continue;
+            Class<?>[] pt = x.getParameterTypes();
+            if (pt.length == 1 && pt[0].isAssignableFrom(Runnable.class)) {
+                return x;
+            }
+        }
+        return null;
+    }
+
     private static void loop() {
-        log("v9 watching scan=" + scanMs + "ms");
+        log("v11 watching scan=" + scanMs + "ms");
 
         long born = System.nanoTime();
         boolean hadCanvas = false;
@@ -173,13 +219,13 @@ public final class BorderFix {
                         long v = clamp(t, scanMs);
                         if (v != scanMs) {
                             scanMs = v;
-                            log("v9 scan retuned to " + scanMs + "ms");
+                            log("v11 scan retuned to " + scanMs + "ms");
                         }
                     }
                 }
 
                 // Wait for the widget framework instead of giving up. This is
-                // the whole point of v9: the boot script can inject early.
+                // the whole point of v11: the boot script can inject early.
                 if (ed == null) {
                     if (waitedSince == 0L) {
                         waitedSince = System.nanoTime();
@@ -190,7 +236,7 @@ public final class BorderFix {
                         continue;
                     }
                     long waitedMs = (System.nanoTime() - waitedSince) / 1000000L;
-                    log("v9 dispatcher ready after " + waitedMs + "ms, since agent start "
+                    log("v11 dispatcher ready after " + waitedMs + "ms, since agent start "
                             + ((System.nanoTime() - born) / 1000000L) + "ms");
                 }
 
@@ -202,9 +248,9 @@ public final class BorderFix {
                 boolean hasCanvas = r[0] > 0;
 
                 if (r[1] > 0) {
-                    log("v9 patched canvas=" + r[0] + " changed=" + r[1] + " cost=" + costUs + "us");
+                    log("v11 patched canvas=" + r[0] + " changed=" + r[1] + " cost=" + costUs + "us");
                 } else if (hasCanvas != hadCanvas) {
-                    log("v9 canvas " + (hasCanvas ? "appeared" : "gone")
+                    log("v11 canvas " + (hasCanvas ? "appeared" : "gone")
                             + " n=" + r[0] + " cost=" + costUs + "us");
                 }
                 hadCanvas = hasCanvas;
@@ -212,7 +258,7 @@ public final class BorderFix {
                 costSum += costUs;
                 costN++;
                 if (scans % COST_SAMPLES == 0) {
-                    log("v9 alive scans=" + scans + " canvas=" + r[0]
+                    log("v11 alive scans=" + scans + " canvas=" + r[0]
                             + " avgCost=" + (costSum / Math.max(1, costN)) + "us scan=" + scanMs + "ms");
                     costSum = 0L;
                     costN = 0;
@@ -222,7 +268,7 @@ public final class BorderFix {
             } catch (InterruptedException ie) {
                 return;
             } catch (Throwable t) {
-                log("v9 loop_error=" + t);
+                log("v11 loop_error=" + t);
             }
         }
     }
@@ -243,12 +289,12 @@ public final class BorderFix {
                     try {
                         walk(changed);
                     } catch (Throwable t) {
-                        log("v9 walk_error=" + t);
+                        log("v11 walk_error=" + t);
                     }
                 }
             });
         } catch (Throwable t) {
-            log("v9 scan_error=" + t);
+            log("v11 scan_error=" + t);
         }
         return changed;
     }
@@ -277,7 +323,7 @@ public final class BorderFix {
                     Object ret = invoke(n, "set_borderImageMode", new Object[]{Integer.valueOf(-1)});
                     Object after = invoke(n, "get_borderImageMode", null);
                     changed[1]++;
-                    log("v9 set mode " + mode + " -> " + after
+                    log("v11 set mode " + mode + " -> " + after
                             + " ret=" + ret + " node=" + n.getClass().getName());
                 }
             }
@@ -356,7 +402,29 @@ public final class BorderFix {
     }
 
     private static void runOnUi(final Runnable r) throws Exception {
-        if (ed == null) return;
+        Object d = ed;
+        if (d == null) return;
+
+        Method m = uiInvoke;
+        if (m == null || !m.getDeclaringClass().isInstance(d)) {
+            m = findInvokeRunnable(d.getClass());
+            if (m == null) {
+                // Dispatcher vanished or was replaced (HMI restarting). Drop it
+                // so the loop resolves a fresh one on the next tick.
+                ed = null;
+                return;
+            }
+            // The concrete dispatcher is package-private
+            // (de.vw.mib.event.internal.dispatcher.k). Its invoke method is
+            // public, but a cross-package caller still needs this.
+            try {
+                m.setAccessible(true);
+            } catch (Throwable ignore) {
+                // will surface as IllegalAccessException below
+            }
+            uiInvoke = m;
+        }
+
         final Object latch = new Object();
         final boolean[] done = new boolean[]{false};
 
@@ -375,12 +443,7 @@ public final class BorderFix {
             }
         };
 
-        Method m = findMethod(ed.getClass(), "invoke", 1);
-        if (m == null) {
-            log("v9 error=no_dispatcher_invoke");
-            return;
-        }
-        m.invoke(ed, w);
+        m.invoke(d, w);
 
         synchronized (latch) {
             if (!done[0]) latch.wait(8000L);

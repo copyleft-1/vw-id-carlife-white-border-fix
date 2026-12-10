@@ -55,7 +55,7 @@ Canvas           | de.vw.mib.widgets.Canvas     bounds=2,28,1354,666     vis=tru
 2. **靠轮询，不靠事件。** 这台车机上拿不到可靠的"手机来了"信号：USB 设备数只对有线有效；DHCP 租约文件（`/data/lge/wlan/dhcpd.leases`）在断开重连时 md5 与 mtime 完全不变（实测 `d02552f12d50d6328ce71b6a2f2a3382` 前后一致），因为 dhcpd 认为租约仍在有效期。于是 agent 在 UI 线程上**每 100ms 遍历一次 widget 树**，发现 `Canvas` 且 `borderImageMode != -1` 就改。
 3. **用 Attach，不改 jar。** HMI 是标准 JVM，自带 `tools.jar`，通过 `VirtualMachine.attach(pid)` 把 agent 注入运行中的进程。agent 全程纯反射，不引用任何 `de.vw.mib` 类，**不修改任何文件**，重启即消失。
 
-性能：反射方法按 `类名#方法名/参数个数` 缓存后，单次全树扫描约 **1.0–1.6ms**，占 UI 线程约 **1%–1.6%**。界面切换瞬间单次可冲到 14–23ms，可能产生一帧抖动，日常不可感知。
+性能：反射方法按 `类名#方法名/参数个数` 缓存后，热态单次全树扫描约 **0.8–1.3ms**，占 UI 线程约 **1%**；刚开机 JIT 未热时约 **2.3ms**。界面切换瞬间单次可冲到 14–23ms，可能产生一帧抖动，日常不可感知。
 
 **绝对不要**改字节码 + 前置 bootclasspath + `systemctl restart vw-hmi.service`。实测会导致车机连续重启两次、失联十几分钟。本方案故意避开这条路。
 
@@ -128,9 +128,11 @@ CAR_HOST="$CAR_HOST" HOOK=/data/lge/wlan/hook.sh ./scripts/install_hook.sh
 4. 调 Attach 注入，最多 18 次，间隔 5 秒
 5. 在 `agent.log` 里看到 `watching` 就写成功标记
 
-**为什么是 6 秒，而不是更久**：v9 的 agent 注入后如果 `eventDispatcher` 还没就绪，它不会退出，而是在自己的循环里每 200ms 重试一次，一旦就绪立刻开始扫描。所以早注入没有代价。
+**为什么是 6 秒，而不是更久**：agent 注入后如果 dispatcher 还不可用，它不会退出，而是在自己的循环里每 200ms 重试一次，一旦就绪立刻开始扫描。所以早注入没有代价。
 
-v8 时代这里写的是 `sleep 45`，因为那时的 agent 拿不到 dispatcher 就直接 `return`、不常驻，必须等 HMI 完全起来。代价是冷启动后前 47 秒框一直亮着——有用户反馈"重启车机后进 CarLife，框要十几秒才消失"，原因就是这个。v9 把这个等待从"开机脚本死等"改成了"agent 自己等"。
+这里有个坑值得单独记住。`ServiceManager.eventDispatcher` 这个静态字段会先被填上一个占位对象，之后才换成真正的 dispatcher，两个时刻都在开机第 8～9 秒前后，几乎重合。只判 `null` 的写法会锁在那个占位对象上，此后每一轮都找不到 `invoke(Runnable)`，agent 表面在跑、实际一掌不落。现在的版本要求目标对象的类上确实存在一个能接受 `Runnable` 的 `invoke` 方法，不满足就当"还没就绪"继续等。
+
+v8 时代这里写的是 `sleep 45`，因为那时的 agent 拿不到 dispatcher 就直接 `return`、不常驻，必须等 HMI 完全起来，代价是冷启动后前 47 秒框一直亮着。现在的做法把这个等待从"开机脚本死等"改成了"agent 自己等"：实测开机第 7 秒注入、第 15 秒 dispatcher 就绪，而 HMI 界面那会儿还没画完，车主根本来不及点开 CarLife。
 
 ## 6. 验证
 
@@ -150,20 +152,33 @@ RESULT: PASS
 
 `agent.log` 里出现 `set mode 0 -> -1` 和 `patched canvas=1 changed=1`，说明已经实际改过一次，这是最硬的证据。
 
+一次完整的冷启动实测（ID.3 / 2976）：
+
+```text
+10:43:40  boot start
+10:43:42  hmi pid 2919
+10:43:47  installed loader=bootstrap
+10:43:55  dispatcher ready after 8224ms
+10:45:02  set mode 0 -> -1 changed=1
+```
+
+开机第 15 秒 agent 就位，CarLife 出现后 100ms 内描边关闭。
+
 再看长期心跳：
 
 ```sh
 ssh "$CAR_HOST" "tail -5 $REMOTE_DIR/agent.log"
 ```
 
-形如 `alive scans=N canvas=0 lastCost=...us`。`canvas=0` 表示当前没找到 Canvas（CarLife 没开），正常。
+形如 `alive scans=N canvas=0 avgCost=...us scan=100ms`。`canvas=0` 表示当前没找到 Canvas（CarLife 没开），正常。
 
 ## 7. 失败时
 
 先读 `references/troubleshooting.md`。高频判断：
 
 - `boot.log` 是 `no hmi pid after 90x2s`：HMI 进程名不是 `de.vw.mib.installation`，或开机太慢超过 3 分钟。手动跑 `ps -eo pid,args | grep -i mib` 看实际进程名。
-- `boot.log` 是 `attach failed after 18 tries`：Attach 本身没成功。先手动跑一次 `AttachLoader` 看 `ERROR:`，常见是 pid 找错或 `tools.jar` 路径不对。注意 v9 之后"注入太早"不再是失败原因——agent 会自己等。
+- `boot.log` 是 `attach failed after 18 tries`：Attach 本身没成功。先手动跑一次 `AttachLoader` 看 `ERROR:`，常见是 pid 找错或 `tools.jar` 路径不对。"注入太早"不再是失败原因——agent 会自己等 dispatcher。
+- Attach 报 `Agent JAR loaded but agent failed to initialize`，且 `agent.log` 一个字节都没写：先去 `references/troubleshooting.md` 对照那三种成因。最常见的是**同一个 jar 路径被第二次 attach**，类加载器用的是缓存里的旧句柄，读不到你刚覆盖进去的新类。
 - 装完完全没反应、`agent.log` 不存在：立即注入那一步失败。手动执行 `install.sh` 里那条 `java -cp ... AttachLoader` 命令，看 `ERROR:` 输出。
 - 框还在，但一闪就没：agent 工作正常，只是 100ms 窗口。可把 `scan.ms` 调到 50。
 - 框完全不变，`agent.log` 里 `scans` 在涨但 `canvas` 一直 0：CarLife 没在显示，或这台车 HMI 结构不同，回第 3 节诊断。
@@ -196,7 +211,7 @@ ssh "$CAR_HOST" 'rm -rf /lge/app_rw/borderfix /tmp/borderfix.done'
 - 本包**不含**任何原厂固件、jar、地图数据，也**不含** SSH 密码、私钥或车机地址。车主用自己的凭证操作自己的车。
 - `assets/agent/attach-loader.jar` 是一个很薄的 JDK Attach 命令行包装，来自社区公开的 CarPlay 全屏方案（`vw-carplay-fullscreen`），已实车验证可用。`assets/agent/src/AttachLoader.java` 是功能等价的自写实现，**尚未实车验证**，可自行编译替换。
 - `assets/agent/src/` 下是 `border-fix.jar` 与 `probe-readonly.jar` 的完整源码（纯反射，无 `de.vw.mib` 依赖），便于审计和二次开发。编译用 JDK 8，`-source 8 -target 8`。
-- 不要在一个已经加载过同名 Agent 类的 HMI 进程里反复用同一个类名热更，JVM 会复用旧类，看起来像"改了没生效"。换版本时要换包名。
+- 换版本时**包名和 jar 文件名都要换**。JVM 会复用已加载的旧类；更隐蔽的是同一个 jar 路径第二次 attach 时，类加载器沿用缓存里的旧句柄，你把新 jar 覆盖上去它照样读不到，表现为"类连静态初始化都不执行、也不留任何日志"。实测踩过一次，换文件名立刻恢复。
 - 注入失败是静默重试，最坏情况就是框照旧，不会让车机变砖。
 
 ## 10. 参考

@@ -49,10 +49,13 @@ fi
 echo "hmi pid=$PID after ${i}x2s" >> "$LOG"
 
 # 2) give the JVM a moment to settle, then inject.
-#    v9 does NOT need a fully started widget framework: if the dispatcher is not
-#    ready yet it keeps waiting inside its own loop and starts scanning the
-#    moment the HMI comes up. That is why this used to be sleep 45 and is now 6:
-#    on a cold boot the border used to stay visible for ~47s.
+#    The agent does NOT need a fully started widget framework: if the dispatcher
+#    is not usable yet it keeps waiting inside its own loop and starts scanning
+#    the moment the HMI comes up. That is why this used to be sleep 45 and is now
+#    6: on a cold boot the border used to stay visible for ~47s.
+#
+#    Measured on ID.3 / 2976: boot 10:43:40, injected 10:43:47, dispatcher ready
+#    10:43:55 -- well before the HMI UI becomes usable.
 sleep 6
 
 # 3) attach, retrying until the agent reports that it is watching
