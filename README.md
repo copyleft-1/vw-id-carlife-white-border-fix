@@ -9,7 +9,7 @@
 | **方案一（默认）：运行时内存修改** | JDK Attach 注入 `border-fix.jar`，常驻把 `Canvas.borderImageMode` 置为 `-1` | 不改任何文件，重启即恢复，版本兼容性较好 |
 | **方案二：资源替换（治本）** | 在 `viewhandler.jar` 的 `Cm_429C__0.class` 中把 `borderImageMode` 的 `iconst_0` 改成 `iconst_m1` | 不依赖常驻扫描，但强依赖固件版本，需自行备份/部署 |
 
-方案一的使用说明见下方；方案二的原理、风险和验证记录见 [references/resource-patch.md](references/resource-patch.md)。
+方案一的使用说明见下方；**方案二的原理、风险和验证记录见 [references/resource-patch.md](references/resource-patch.md)。**
 
 > **部署提示**：两种方案都需要 root 权限，并且应由使用者**自行在自己的车上完成**；请先备份并确认车型/软件版本匹配，风险自负，详见 [DISCLAIMER.md](DISCLAIMER.md)。
 
@@ -21,7 +21,7 @@
 | --- | --- |
 | **已实车验证** | 大众 ID.3 · 车机软件 **2976** · HMI `MIBHMI-STD-H48.6728.13` · 1365×700 中控 |
 | **冷启动表现** | 两次独立验证通过：开机 +7 秒注入，+15 秒就位，不存在可见空窗 |
-| **未验证** | ID.4 / ID.6 / ID.Buzz，以及 2978、2995、3001 等其他软件版本 |
+| **未验证** | ID.4 / ID.6 ，以及 2978、2995、3001 等其他软件版本 |
 | **必要前提** | 车机已 root，并且能 SSH 免密登录 |
 | **改动范围** | 纯运行时注入，**不写任何文件**、不碰只读分区，进程退出即失效 |
 | **最坏情况** | HMI 异常，重启车机即恢复原样。不会变砖 |
@@ -37,7 +37,7 @@ export CAR_HOST=root@<你的车机地址>
 
 ---
 
-## 这框不是百度画的
+## 这框不是carlife画的
 
 排查了很久，结论有点反直觉：白框是**车机 HMI 自己画的**。
 
@@ -70,13 +70,13 @@ Canvas | de.vw.mib.widgets.Canvas | bounds=2,28,1354,666
 
 ---
 
-## 为什么默认走运行时方案（而不是旧的 CanvasUI 字节码方案）
+## 经验教训
 
 最早试过改 `CanvasUI` 字节码 + 前置 bootclasspath + `systemctl restart vw-hmi.service`：
 
 **车机连续重启两次，失联十几分钟。**
 
-最后靠“每 2 秒重试 SSH、一连上就还原启动脚本”才救回来。那条旧路本仓库不会再走。
+最后靠“每 2 秒重试 SSH、一连上就还原启动脚本”才救回来。
 
 Attach 是运行时注入，不动任何文件，最坏情况就是没生效，重启即消失。
 
