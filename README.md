@@ -1,5 +1,11 @@
 # vw-id-carlife-white-border-fix
 
+## 效果示意
+
+| 修复前（白色圆角描边） | 修复后（无描边） |
+| --- | --- |
+| ![修复前](docs/screenshots/borderfix-before.png) | ![修复后](docs/screenshots/borderfix-after.png) |
+
 去掉大众 MEB 车机（ID. 系列）**CarLife 投屏画面外面那圈白色圆角描边**。
 
 本仓库保留两种方案，**任选其一，不要同时启用**：
