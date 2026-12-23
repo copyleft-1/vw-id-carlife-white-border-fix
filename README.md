@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | **方案一（默认）：运行时内存修改** | JDK Attach 注入 `border-fix.jar`，常驻把 `Canvas.borderImageMode` 置为 `-1` | 不改任何文件，重启即恢复，版本兼容性较好 |
 | **方案二：资源替换（治本）** | 在 `viewhandler.jar` 的 `Cm_429C__0.class` 中把 `borderImageMode` 的 `iconst_0` 改成 `iconst_m1` | 不依赖常驻扫描，但强依赖固件版本，需自行备份/部署 |
-
+方案一和方案二均非常稳定，接受替换系统文件的，建议用方案二。
 方案一的使用说明见下方；**方案二的原理、风险和验证记录见 [references/resource-patch.md](references/resource-patch.md)。**
 
 > **部署提示**：两种方案都需要 root 权限，并且应由使用者**自行在自己的车上完成**；请先备份并确认车型/软件版本匹配，风险自负，详见 [DISCLAIMER.md](DISCLAIMER.md)。
