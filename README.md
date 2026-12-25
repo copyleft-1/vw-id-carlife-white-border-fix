@@ -144,7 +144,6 @@ scripts/                    诊断 / 安装 / 钩子 / 验证 / 卸载
 ## 致谢
 
 - JDK Attach 注入机制参考了社区公开的 CarPlay 全屏方案（`vw-carplay-fullscreen`）
-- `attach-loader.jar` 来自该方案，是一个很薄的 `VirtualMachine.attach` 命令行包装，已实车验证可用
 
 ## License
 
