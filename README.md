@@ -1,10 +1,10 @@
 # vw-id-carlife-white-border-fix
 
-去掉大众 MEB 车机（ID. 系列）**CarLife 投屏画面外围的灰灰白色圆角框**，让投屏画面像 CarPlay 一样干净。
+去掉大众 MEB 车机（ID. 系列）**CarLife 投屏画面外围的灰白色圆角描边框**，让投屏画面像 CarPlay 一样干净。
 
 ## 效果对比
 
-| 修复前（灰灰白色圆角框） | 修复后（无框） |
+| 修复前（灰白色圆角描边框） | 修复后（无框） |
 | --- | --- |
 | ![修复前](docs/screenshots/borderfix-before.png) | ![修复后](docs/screenshots/borderfix-after.png) |
 
@@ -78,7 +78,7 @@ Java agent 无法从运行中的 JVM 卸载，因此回滚后需要**重启车�
 
 ## 原理简述
 
-灰灰白色框不是 CarLife 画的，而是车机 HMI 自己在 CarLife 投屏时创建的 `de.vw.mib.widgets.Canvas` 画的九宫格灰灰白色边框：
+灰白色圆角描边框不是 CarLife 画的，而是车机 HMI 自己在 CarLife 投屏时创建的 `de.vw.mib.widgets.Canvas` 画的九宫格灰白色圆角描边框：
 
 ```text
 Canvas | de.vw.mib.widgets.Canvas | bounds=2,28,1354,666

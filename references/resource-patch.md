@@ -1,21 +1,21 @@
 # 方案二：资源替换（`viewhandler.jar`，治本）
 
-方案一（运行时 `border-fix.jar` 常驻扫描）不改文件，兼容性更好；本页说明另一条保留方案：直接修改资源 JAR，从加载阶段关闭灰灰白色框。
+方案一（运行时 `border-fix.jar` 常驻扫描）不改文件，兼容性更好；本页说明另一条保留方案：直接修改资源 JAR，从加载阶段关闭灰白色圆角描边框。
 
 > 两种方案任选其一。切换前先卸载/停用方案一（移除开机自启并重启 HMI），避免重复修改。  
 > **需要 root 权限，请在备份原文件后自行在自己的车机上操作，风险自负。**
 
 ## 根因
 
-CarLife 投屏画面四周的灰灰白色框来自 `/vw/hmi/Resources/skin1/viewhandler.jar`：
+CarLife 投屏画面四周的灰白色圆角描边框来自 `/vw/hmi/Resources/skin1/viewhandler.jar`：
 
 - 类：`generated/de/vw/mib/appui/smartphoneintegration/internal/view/Cm_429C__0.class`
 - 在 `initNodeWidgets()` 中，逻辑页面 `CARLIFE_MAIN`（类名 `Cm_429C`）创建一个 `Canvas`，设置 `borderImage`（资源池中的 `BACKGROUNDS_APP_CONNECT_FRAME.PNG`）和 `borderImageMode = 0`（绘制态）。
-- 运行时看到 `borderImage` 的 `imageId=1772`、`borderImageMode=0`，所以四周出现灰灰白色圆角框。
+- 运行时看到 `borderImage` 的 `imageId=1772`、`borderImageMode=0`，所以四周出现灰白色圆角描边框。
 
 ## 一字节改法
 
-把 `Cm_429C__0.class` 中该 `Canvas` 初始化代码里 `borderImageMode` 的 `iconst_0` 改为 `iconst_m1`（-1 = 关闭）。HMI 从加载资源起不再画灰灰白色框，后续不需要任何运行时扫描，可以停用 `borderfix` 插件。
+把 `Cm_429C__0.class` 中该 `Canvas` 初始化代码里 `borderImageMode` 的 `iconst_0` 改为 `iconst_m1`（-1 = 关闭）。HMI 从加载资源起不再画灰白色圆角描边框，后续不需要任何运行时扫描，可以停用 `borderfix` 插件。
 
 > 版本差异：不同车机软件版本的 JAR 内容/类偏移可能不同。不要只按固定偏移盲改；应先在**自己版本的原厂 JAR** 上用 `javap -p -c` 定位 `Canvas` 段的 `borderImageMode` 设置，确认目标指令后再修改，并保留原文件备份。
 

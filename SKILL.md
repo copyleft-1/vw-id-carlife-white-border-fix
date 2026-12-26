@@ -1,11 +1,11 @@
 ---
 name: VW MEB CarLife Border Fix
-description: 在已取得 root SSH 的大众 MEB 平台车机（ID.3 / ID.4 / ID.6 / ID.7）上，去掉 CarLife 投屏画面外面那圈灰灰白色圆角框，使其与 CarPlay 的干净画面一致。做法是通过 JDK Attach 向运行中的 HMI JVM 注入一个纯反射常驻 agent，把 widget 树里 `de.vw.mib.widgets.Canvas` 的 `borderImageMode` 改为 -1，不修改任何只读分区、不改固件、不重启 HMI 服务，注入后每 100ms 复检一次以适应投屏重连时装修建。包含只读诊断、安装、开机自启挂载、验证、排障和回滚。已在 ID.3 / 车机软件 2976 / HMI 构建 H48.6728.13 / 1365×700 中控上实车验证通过。用户提到 CarLife 灰灰白色框、投屏灰灰白边、灰灰白色圆角框、CarLife 外框、CarPlay 没有框、2976 车机美化时使用。前提是车机 root SSH 已可用；本技能不包含获取 root、提权、越狱或刷机。
+description: 在已取得 root SSH 的大众 MEB 平台车机（ID.3 / ID.4 / ID.6 / ID.7）上，去掉 CarLife 投屏画面外面那圈灰白色圆角描边框，使其与 CarPlay 的干净画面一致。做法是通过 JDK Attach 向运行中的 HMI JVM 注入一个纯反射常驻 agent，把 widget 树里 `de.vw.mib.widgets.Canvas` 的 `borderImageMode` 改为 -1，不修改任何只读分区、不改固件、不重启 HMI 服务，注入后每 100ms 复检一次以适应投屏重连时装修建。包含只读诊断、安装、开机自启挂载、验证、排障和回滚。已在 ID.3 / 车机软件 2976 / HMI 构建 H48.6728.13 / 1365×700 中控上实车验证通过。用户提到 CarLife 灰白色圆角描边框、投屏灰白色圆角描边、CarLife 外框、CarPlay 没有框、2976 车机美化时使用。前提是车机 root SSH 已可用；本技能不包含获取 root、提权、越狱或刷机。
 ---
 
 # VW MEB CarLife Border Fix
 
-去掉 CarLife 投屏外圈那层灰灰白色圆角框。
+去掉 CarLife 投屏外圈那层灰白色圆角描边框。
 
 ## 0. 先决条件
 
@@ -29,7 +29,7 @@ export REMOTE_DIR=/lge/app_rw/borderfix
 
 ## 1. 先说结论：框是谁画的
 
-**灰灰白色框不是百度 CarLife 画的，也不是手机投屏画面的一部分，是车机 HMI 自己画的。**
+**灰白色圆角描边框不是百度 CarLife 画的，也不是手机投屏画面的一部分，是车机 HMI 自己画的。**
 
 证据来自把只读探针注入运行中的 HMI 后遍历 widget 树（CarLife 正在显示时）：
 

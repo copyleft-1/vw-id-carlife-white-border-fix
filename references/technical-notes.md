@@ -59,7 +59,7 @@ get_borderImagePadding = -12,-12,-12,-12
 - `borderImageMode = 0` 表示"绘制 border image"。设成 `-1` 表示完全不绘制
 - `borderImagePadding = -12` 让描边向内收 12px，正好压在视频画面边缘内侧，所以看起来像"框住画面"
 
-`Canvas` 的 bounds 是 `2,28,1354,666`，比 `CARLIFE_MAIN` 的 `0,0,1365,700` 各边内缩，这与"灰灰白色框贴着画面边缘、不完全贴屏边"的观感吻合。
+`Canvas` 的 bounds 是 `2,28,1354,666`，比 `CARLIFE_MAIN` 的 `0,0,1365,700` 各边内缩，这与"灰白色圆角描边框贴着画面边缘、不完全贴屏边"的观感吻合。
 
 **这个 Canvas 只在 App-Connect desktop 活着时存在。** 退出投屏时整个 widget 子树销毁，重新进入时重建为新对象——这就是必须常驻监控的根本原因。
 
