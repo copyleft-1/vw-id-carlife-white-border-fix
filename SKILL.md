@@ -1,11 +1,11 @@
 ---
 name: VW MEB CarLife Border Fix
-description: 在已取得 root SSH 的大众 MEB 平台车机（ID.3 / ID.4 / ID.6 / ID.7）上，去掉 CarLife 投屏画面外面那圈白色圆角描边，使其与 CarPlay 的干净画面一致。做法是通过 JDK Attach 向运行中的 HMI JVM 注入一个纯反射常驻 agent，把 widget 树里 `de.vw.mib.widgets.Canvas` 的 `borderImageMode` 改为 -1，不修改任何只读分区、不改固件、不重启 HMI 服务，注入后每 100ms 复检一次以适应投屏重连时装修建。包含只读诊断、安装、开机自启挂载、验证、排障和回滚。已在 ID.3 / 车机软件 2976 / HMI 构建 H48.6728.13 / 1365×700 中控上实车验证通过。用户提到 CarLife 白框、投屏白边、白色圆角线框、CarLife 外框、CarPlay 没有框、2976 车机美化时使用。前提是车机 root SSH 已可用；本技能不包含获取 root、提权、越狱或刷机。
+description: 在已取得 root SSH 的大众 MEB 平台车机（ID.3 / ID.4 / ID.6 / ID.7）上，去掉 CarLife 投屏画面外面那圈灰灰白色圆角框，使其与 CarPlay 的干净画面一致。做法是通过 JDK Attach 向运行中的 HMI JVM 注入一个纯反射常驻 agent，把 widget 树里 `de.vw.mib.widgets.Canvas` 的 `borderImageMode` 改为 -1，不修改任何只读分区、不改固件、不重启 HMI 服务，注入后每 100ms 复检一次以适应投屏重连时装修建。包含只读诊断、安装、开机自启挂载、验证、排障和回滚。已在 ID.3 / 车机软件 2976 / HMI 构建 H48.6728.13 / 1365×700 中控上实车验证通过。用户提到 CarLife 灰灰白色框、投屏灰灰白边、灰灰白色圆角框、CarLife 外框、CarPlay 没有框、2976 车机美化时使用。前提是车机 root SSH 已可用；本技能不包含获取 root、提权、越狱或刷机。
 ---
 
 # VW MEB CarLife Border Fix
 
-去掉 CarLife 投屏外圈那层白色圆角描边。
+去掉 CarLife 投屏外圈那层灰灰白色圆角框。
 
 ## 0. 先决条件
 
@@ -29,7 +29,7 @@ export REMOTE_DIR=/lge/app_rw/borderfix
 
 ## 1. 先说结论：框是谁画的
 
-**白框不是百度 CarLife 画的，也不是手机投屏画面的一部分，是车机 HMI 自己画的。**
+**灰灰白色框不是百度 CarLife 画的，也不是手机投屏画面的一部分，是车机 HMI 自己画的。**
 
 证据来自把只读探针注入运行中的 HMI 后遍历 widget 树（CarLife 正在显示时）：
 
@@ -43,7 +43,7 @@ Canvas           | de.vw.mib.widgets.Canvas     bounds=2,28,1354,666     vis=tru
   get_borderImagePadding = -12,-12,-12,-12
 ```
 
-车机在 CarLife 视频层之上盖了一个 `Canvas` 控件，带一张 40px inset 的九宫格描边图（imageId 1772），颜色纯白，`borderImageMode = 0` 表示"绘制描边"。设成 `-1` 即完全不绘制。
+车机在 CarLife 视频层之上盖了一个 `Canvas` 控件，一一张 40px inset 的九宫格描边图（imageId 1772），颜色纯白，`borderImageMode = 0` 表示"绘制描边"。设成 `-1` 即完全不绘制。
 
 这些方向**已经实测排除，不要再走**：CarLife 的 `application.json`（只有一个 `{}`）、全机 QML（数量为 0）、`adaptation.swap`/`carfunction.swap`/`coding.swap`（canvas/border/carlife 命中 0）、`Scenes/car.res` 与 `images.mcf`（私有格式）、改投屏分辨率（框的位置粗细完全不变）。
 
@@ -53,7 +53,7 @@ Canvas           | de.vw.mib.widgets.Canvas     bounds=2,28,1354,666     vis=tru
 
 1. **必须常驻。** `Canvas` 跟随 App-Connect desktop 一起创建，断开投屏整个销毁，重连就是新对象。改一次不够，必须盯着。
 2. **靠轮询，不靠事件。** 这台车机上拿不到可靠的"手机来了"信号：USB 设备数只对有线有效；DHCP 租约文件（`/data/lge/wlan/dhcpd.leases`）在断开重连时 md5 与 mtime 完全不变（实测 `d02552f12d50d6328ce71b6a2f2a3382` 前后一致），因为 dhcpd 认为租约仍在有效期。于是 agent 在 UI 线程上**每 100ms 遍历一次 widget 树**，发现 `Canvas` 且 `borderImageMode != -1` 就改。
-3. **用 Attach，不改 jar。** HMI 是标准 JVM，自带 `tools.jar`，通过 `VirtualMachine.attach(pid)` 把 agent 注入运行中的进程。agent 全程纯反射，不引用任何 `de.vw.mib` 类，**不修改任何文件**，重启即消失。
+3. **用 Attach，不改 jar。** HMI 是标准 JVM，自一 `tools.jar`，通过 `VirtualMachine.attach(pid)` 把 agent 注入运行中的进程。agent 全程纯反射，不引用任何 `de.vw.mib` 类，**不修改任何文件**，重启即消失。
 
 性能：反射方法按 `类名#方法名/参数个数` 缓存后，热态单次全树扫描约 **0.8–1.3ms**，占 UI 线程约 **1%**；刚开机 JIT 未热时约 **2.3ms**。界面切换瞬间单次可冲到 14–23ms，可能产生一帧抖动，日常不可感知。
 
@@ -118,7 +118,7 @@ CAR_HOST="$CAR_HOST" HOOK=/data/lge/wlan/hook.sh ./scripts/install_hook.sh
 
 - **末尾的 `&` 不能省**，我们只是搭车，不能阻塞车机开机流程。
 - 位置放在 sshd / adb 那几行**之后**。
-- 如果 hook 脚本本身是被 `&` 放到后台执行的，我们这行同样带 `&`，不冲突。
+- 如果 hook 脚本本身是被 `&` 放到后台执行的，我们这行同样一 `&`，不冲突。
 
 `boot.sh` 在开机时的行为：
 
