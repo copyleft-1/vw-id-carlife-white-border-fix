@@ -123,10 +123,6 @@ docs/screenshots/                修复前后对比截图
 - 本仓库不包含原厂固件、jar、地图数据，也不包含 SSH 密码、私钥或车机地址。
 - 对车机内部进程的任何操作都有风险，请自行评估并确保可接受最坏情况下的恢复成本。
 
-## 致谢
-
-- JDK Attach 注入机制参考社区公开的 CarPlay 全屏方案（`vw-carplay-fullscreen`）。
-
 ## License
 
 MIT
