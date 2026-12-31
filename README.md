@@ -1,5 +1,7 @@
 # vw-id-carlife-white-border-fix
 
+![CarLife 去白边效果预览](docs/preview.jpg)
+
 去掉大众 MEB 车机（ID. 系列）**CarLife 投屏画面外围的灰白色圆角描边框**，让投屏画面像 CarPlay 一样干净。
 
 ## 效果对比
